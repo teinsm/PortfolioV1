@@ -411,18 +411,105 @@
       border: 0;
     }
 
-    .instagram-media {
-      width: 100% !important;
-      min-width: 0 !important;
-      max-width: 100% !important;
-      margin: 0 !important;
-      border: 0 !important;
-      border-radius: 10px !important;
-      box-shadow: none !important;
-      background: #ffffff !important;
+    /* Every media slot is a 16:9 stage, so Instagram and YouTube line up */
+    .stage {
+      position: relative;
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      overflow: hidden;
+      background: #0b0b0c;
     }
 
-    blockquote.instagram-media { padding: 24px; color: #141414; }
+    /* Instagram: the unmodified embed, scaled down to fit the stage height */
+    .ig-preview {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      width: 326px;
+      height: 459px;
+      border: 0;
+      background: #ffffff;
+      transform-origin: top center;
+      transform: translateX(-50%) scale(var(--ig-scale, 0.5));
+      pointer-events: none;
+    }
+
+    .ig-open {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-start;
+      padding: 14px;
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0) 45%);
+      color: #ffffff;
+      cursor: pointer;
+      transition: background-color 0.2s ease;
+    }
+
+    .ig-open:hover { background-color: rgba(0, 0, 0, 0.15); }
+
+    .ig-open .play {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px 8px 10px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--accent-contrast);
+      font-size: 13px;
+      font-weight: 600;
+      transition: transform 0.2s ease;
+    }
+
+    .ig-open:hover .play { transform: translateY(-2px); }
+    .ig-open svg { width: 16px; height: 16px; }
+
+    /* Self-hosted video files (vertical videos get black bars like a player) */
+    .stage video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+
+    /* Lightbox for Instagram */
+    .lightbox {
+      max-width: none;
+      max-height: none;
+      margin: auto;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      overflow: visible;
+    }
+
+    .lightbox::backdrop { background: rgba(5, 5, 6, 0.82); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+
+    .lightbox iframe { display: block; border: 0; border-radius: 10px; background: #ffffff; }
+
+    .lightbox-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-top: 12px;
+      color: #f2f0eb;
+      font-size: 14px;
+    }
+
+    .lightbox-bar a { border-bottom: 1px solid currentColor; }
+
+    .lightbox-close {
+      position: absolute;
+      top: -14px;
+      right: -14px;
+      display: grid;
+      width: 36px;
+      height: 36px;
+      place-items: center;
+      border-radius: 50%;
+      background: #f2f0eb;
+      color: #141414;
+      font-size: 20px;
+      line-height: 1;
+    }
 
     .media-fallback { text-decoration: underline; text-underline-offset: 3px; }
 
@@ -668,9 +755,13 @@
        SETTINGS – edit here
        ========================================================= */
 
-    // Path of the CV in the repository. The download buttons only appear
-    // once this file actually exists (just upload the PDF under this name).
-    const CV_FILE = "Tim_Hellfritzsch_CV.pdf";
+    // CV files in the repository, one per language. The download buttons only
+    // appear once the file exists (just upload the PDFs under these names).
+    const CV_FILES = {
+      en: "Tim_Hellfritzsch_CV_EN.pdf",
+      de: "Tim_Hellfritzsch_Lebenslauf_DE.pdf"
+    };
+    const cvAvailable = {};
 
     /* =========================================================
        Texts (EN / DE)
@@ -956,6 +1047,7 @@
       });
 
       document.title = t(pageTitleKeys[activePage]);
+      updateCvLinks();
       renderFilters();
       renderProjects();
       renderFeatured();
@@ -1006,9 +1098,88 @@
     function getYouTubeEmbedUrl(link) {
       try {
         const url = new URL(link);
-        const id = url.hostname.includes("youtu.be") ? url.pathname.slice(1) : url.searchParams.get("v");
+        let id = url.searchParams.get("v");
+        if (url.hostname.includes("youtu.be")) id = url.pathname.slice(1);
+        const shorts = url.pathname.match(/^\/shorts\/([^/?#]+)/);
+        if (shorts) id = shorts[1];
         return id ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}` : null;
       } catch (e) { return null; }
+    }
+
+    /* ---------- Instagram: scaled preview in the grid, full size in a lightbox ---------- */
+    const IG_WIDTH = 326;          // Instagram's minimum embed width
+    const IG_HEADER = 54;          // profile bar on top of the embed
+    const IG_MEDIA_RATIO = 1.25;   // media area is 4:5
+
+    function getInstagramEmbedUrl(link) {
+      const match = /instagram\.com\/(?:p|reel|tv)\/([^/?#]+)/.exec(link || "");
+      return match ? `https://www.instagram.com/p/${match[1]}/embed/` : null;
+    }
+
+    const stageObserver = "ResizeObserver" in window
+      ? new ResizeObserver(entries => entries.forEach(entry => {
+          const h = entry.contentRect.height;
+          if (h) entry.target.style.setProperty("--ig-scale", (h / (IG_HEADER + IG_WIDTH * IG_MEDIA_RATIO)).toFixed(4));
+        }))
+      : null;
+
+    const lightbox = document.createElement("dialog");
+    lightbox.className = "lightbox";
+    lightbox.addEventListener("click", event => { if (event.target === lightbox) lightbox.close(); });
+    lightbox.addEventListener("close", () => lightbox.replaceChildren());
+    document.body.appendChild(lightbox);
+
+    function openInstagram(project) {
+      const width = Math.round(Math.min(470, window.innerWidth * 0.9, (window.innerHeight * 0.82 - IG_HEADER) / IG_MEDIA_RATIO));
+      const iframe = document.createElement("iframe");
+      iframe.src = getInstagramEmbedUrl(project.link);
+      iframe.title = project.title;
+      iframe.width = width;
+      iframe.height = Math.round(IG_HEADER + width * IG_MEDIA_RATIO);
+      iframe.allow = "autoplay; encrypted-media; picture-in-picture; clipboard-write";
+      iframe.setAttribute("scrolling", "no");
+
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "lightbox-close";
+      close.setAttribute("aria-label", lang === "de" ? "Schließen" : "Close");
+      close.textContent = "×";
+      close.addEventListener("click", () => lightbox.close());
+
+      const bar = document.createElement("div");
+      bar.className = "lightbox-bar";
+      const title = document.createElement("span");
+      title.textContent = project.title;
+      bar.append(title, externalLink(project, lang === "de" ? "Auf Instagram öffnen ↗" : "Open on Instagram ↗", ""));
+
+      lightbox.replaceChildren(close, iframe, bar);
+      lightbox.showModal();
+    }
+
+    function createInstagramStage(project) {
+      const stage = document.createElement("div");
+      stage.className = "stage";
+
+      const preview = document.createElement("iframe");
+      preview.className = "ig-preview";
+      preview.src = getInstagramEmbedUrl(project.link);
+      preview.title = project.title;
+      preview.loading = "lazy";
+      preview.tabIndex = -1;
+      preview.setAttribute("aria-hidden", "true");
+      preview.setAttribute("scrolling", "no");
+
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "ig-open";
+      open.setAttribute("aria-label", `${lang === "de" ? "Reel ansehen" : "Watch reel"}: ${project.title}`);
+      open.innerHTML = '<span class="play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span>';
+      open.querySelector(".play").append(lang === "de" ? "Reel ansehen" : "Watch reel");
+      open.addEventListener("click", () => openInstagram(project));
+
+      stage.append(preview, open);
+      if (stageObserver) stageObserver.observe(stage);
+      return stage;
     }
 
     function externalLink(project, label, className) {
@@ -1035,13 +1206,20 @@
         iframe.referrerPolicy = "strict-origin-when-cross-origin";
         iframe.allowFullscreen = true;
         media.appendChild(iframe);
-      } else if (project.embedType === "instagram") {
-        const embed = document.createElement("blockquote");
-        embed.className = "instagram-media";
-        embed.setAttribute("data-instgrm-permalink", project.link);
-        embed.setAttribute("data-instgrm-version", "14");
-        embed.appendChild(externalLink(project, t("viewIG"), "instagram-fallback"));
-        media.appendChild(embed);
+      } else if (project.embedType === "instagram" && getInstagramEmbedUrl(project.link)) {
+        media.appendChild(createInstagramStage(project));
+      } else if (project.embedType === "video" && project.video) {
+        // Self-hosted file, e.g. video: "videos/geierlay.mp4" – shows the first frame as preview
+        const stage = document.createElement("div");
+        stage.className = "stage";
+        const video = document.createElement("video");
+        video.src = `${project.video}#t=0.1`;
+        video.controls = true;
+        video.preload = "metadata";
+        video.playsInline = true;
+        video.setAttribute("aria-label", project.title);
+        stage.appendChild(video);
+        media.appendChild(stage);
       } else {
         media.appendChild(externalLink(project, project.embedType === "youtube" ? t("watchYT") : t("viewProject")));
       }
@@ -1147,12 +1325,8 @@
     /* =========================================================
        Instagram embeds + reveal animation
        ========================================================= */
-    function processInstagramEmbeds() {
-      requestAnimationFrame(() => {
-        if (window.instgrm && window.instgrm.Embeds) window.instgrm.Embeds.process();
-      });
-    }
-    window.processInstagramEmbeds = processInstagramEmbeds;
+    // Instagram is embedded via plain iframes now (no embed.js), nothing to process
+    function processInstagramEmbeds() {}
 
     const revealObserver = "IntersectionObserver" in window
       ? new IntersectionObserver(entries => {
@@ -1174,14 +1348,20 @@
     /* =========================================================
        CV download: only shown if the file exists in the repo
        ========================================================= */
+    function updateCvLinks() {
+      // Prefer the CV in the current language, fall back to the other one
+      const file = cvAvailable[lang] ? CV_FILES[lang] : Object.keys(cvAvailable).map(k => CV_FILES[k])[0];
+      document.querySelectorAll(".js-cv").forEach(a => {
+        if (file) { a.href = file; a.hidden = false; } else { a.hidden = true; }
+      });
+    }
+
     function setupCv() {
-      if (!CV_FILE) return;
-      fetch(CV_FILE, { method: "HEAD" })
-        .then(res => {
-          if (!res.ok) return;
-          document.querySelectorAll(".js-cv").forEach(a => { a.href = CV_FILE; a.hidden = false; });
-        })
-        .catch(() => {});
+      Object.entries(CV_FILES).forEach(([code, file]) => {
+        fetch(file, { method: "HEAD" })
+          .then(res => { if (res.ok) { cvAvailable[code] = true; updateCvLinks(); } })
+          .catch(() => {});
+      });
     }
 
     /* =========================================================
@@ -1200,6 +1380,5 @@
     setupCv();
   </script>
 
-  <script async src="https://www.instagram.com/embed.js" onload="processInstagramEmbeds()"></script>
 </body>
 </html>
